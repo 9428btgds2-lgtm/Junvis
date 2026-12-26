@@ -255,10 +255,15 @@
         <input id="cfgBaseUrl" placeholder="http://localhost:11434/v1">
       </div>
       <div class="field">
-        <input id="cfgModel" placeholder="qwen2.5-coder:7b">
+        <input id="cfgModel" list="cfgModelList" placeholder="qwen2.5-coder:7b">
+        <datalist id="cfgModelList"></datalist>
       </div>
       <div class="field">
         <input id="cfgKey" type="password" placeholder="API 키 (Ollama 로컬은 비움)">
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+        <button class="btn" id="testConnBtn" type="button">연결 테스트</button>
+        <span id="connStatus" role="status" style="font-size:12px;color:#b8c7dc;white-space:pre-wrap;line-height:1.45;"></span>
       </div>
 
       <div class="field" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line);">
@@ -743,12 +748,86 @@ function go(){try{if(!/^[0-9+\-*/().\s]+$/.test(el.value))throw 1;el.value=Strin
   var cfgMode = document.getElementById("cfgMode");
   var apiFields = document.getElementById("apiFields");
 
+  var connStatusEl = document.getElementById("connStatus");
+  var modelListEl = document.getElementById("cfgModelList");
+
+  function setConnStatus(text, color) {
+    connStatusEl.textContent = text;
+    connStatusEl.style.color = color || "#b8c7dc";
+  }
+
+  function diagnoseConn(baseUrl) {
+    var base = (baseUrl || "http://localhost:11434/v1").replace(/\/+$/, "");
+    if (/iPhone|iPad|Android/.test(navigator.userAgent) && /localhost|127\.0\.0\.1/.test(base)) {
+      return Promise.resolve("휴대폰의 localhost는 PC가 아니야. PC 브라우저에서 열거나 PC IP 주소를 써 줘.");
+    }
+    var ctrl = new AbortController();
+    var tm = setTimeout(function () { ctrl.abort(); }, 8000);
+    return fetch(base + "/models", { mode: "no-cors", signal: ctrl.signal })
+      .then(function () {
+        clearTimeout(tm);
+        var origin = location.origin === "null"
+          ? "(파일로 직접 열었어. Live Server나 GitHub Pages로 열어 줘)"
+          : location.origin;
+        return "서버는 켜져 있는데 이 사이트를 차단했어(CORS).\n환경 변수 OLLAMA_ORIGINS = " + origin + "\n설정 후 Ollama를 껐다 다시 켜 줘!";
+      })
+      .catch(function () {
+        clearTimeout(tm);
+        return "Ollama에 닿지 않아.\n1) Ollama 앱이 켜져 있는지 확인\n2) 주소 끝이 /v1 인지 확인\n3) Chrome/Edge에서 로컬 네트워크 허용";
+      });
+  }
+
+  function testConnection() {
+    var base = (document.getElementById("cfgBaseUrl").value.trim() || "http://localhost:11434/v1").replace(/\/+$/, "");
+    var key = document.getElementById("cfgKey").value.trim();
+    var headers = {};
+    if (key) headers["Authorization"] = "Bearer " + key;
+    setConnStatus("확인 중...", "#b8c7dc");
+
+    var ctrl = new AbortController();
+    var tm = setTimeout(function () { ctrl.abort(); }, 12000);
+    fetch(base + "/models", { headers: headers, signal: ctrl.signal })
+      .then(function (res) {
+        clearTimeout(tm);
+        if (res.status === 403) {
+          return diagnoseConn(base).then(function (msg) { setConnStatus(msg, "#ffb3b3"); });
+        }
+        if (!res.ok) {
+          setConnStatus("서버 오류 " + res.status + ": 주소(/v1)와 키를 확인해 줘.", "#ffb3b3");
+          return;
+        }
+        return res.json().then(function (j) {
+          var list = (j && Array.isArray(j.data) ? j.data : []).map(function (m) { return m.id; }).filter(Boolean);
+          modelListEl.innerHTML = "";
+          list.forEach(function (id) {
+            var opt = document.createElement("option");
+            opt.value = id;
+            modelListEl.appendChild(opt);
+          });
+          if (list.length > 0 && !document.getElementById("cfgModel").value.trim()) {
+            document.getElementById("cfgModel").value = list[0];
+          }
+          setConnStatus(
+            list.length ? ("연결 성공! 모델 " + list.length + "개 찾음 (모델 칸에서 선택 가능)") : "연결은 됐는데 모델이 없어.\n명령: ollama pull qwen2.5-coder:7b",
+            list.length ? "#38e08e" : "#ffd27a"
+          );
+        });
+      })
+      .catch(function () {
+        clearTimeout(tm);
+        diagnoseConn(base).then(function (msg) { setConnStatus(msg, "#ffb3b3"); });
+      });
+  }
+
+  document.getElementById("testConnBtn").addEventListener("click", testConnection);
+
   function syncApiFields() {
     apiFields.style.display = cfgMode.value === "demo" ? "none" : "block";
     if (cfgMode.value === "ollama" && !document.getElementById("cfgBaseUrl").value) {
       document.getElementById("cfgBaseUrl").value = "http://localhost:11434/v1";
       document.getElementById("cfgModel").value = "qwen2.5-coder:7b";
     }
+    setConnStatus("", "#b8c7dc");
   }
   function openSettings() {
     cfgMode.value = cfg.mode;
